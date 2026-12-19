@@ -43,6 +43,54 @@ export function usesVirtualHostedStyleByDefault(type?: string | null): boolean {
   return type === "oss" || type === "cos" || type === "tos";
 }
 
+/** 判断 S3 错误是否为签名已通过后的 IAM/桶策略权限拒绝（严格排除 AK 无效、签名错误、Token 失效及普通网关 403）。 */
+export function isPermissionAccessDenied(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = String((error as { Code?: unknown }).Code ?? "");
+  const name = String((error as { name?: unknown }).name ?? "");
+  const message = error instanceof Error ? error.message : String(error);
+  const combined = `${code} ${name} ${message}`;
+
+  if (
+    /SignatureDoesNotMatch|InvalidAccessKeyId|InvalidToken|ExpiredToken|IncompleteSignature|AuthorizationHeaderMalformed|Signature/i.test(
+      combined
+    )
+  ) {
+    return false;
+  }
+
+  if (/^(403|Forbidden|UnknownError)$/i.test(code || name) && !/Access\s*Denied/i.test(message)) {
+    return false;
+  }
+
+  const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+  return (
+    /\b(AccessDenied|AccessForbidden|AllAccessDisabled)\b/i.test(`${code} ${name}`) ||
+    (status === 403 && /\bAccess\s*Denied\b/i.test(message))
+  );
+}
+
+/** 判断 S3 错误是否为指定存储桶不存在（404 / NoSuchBucket）。 */
+export function isNoSuchBucketError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = String((error as { Code?: unknown }).Code ?? "");
+  const name = String((error as { name?: unknown }).name ?? "");
+  const message = error instanceof Error ? error.message : String(error);
+  const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+  return status === 404 || /\b(NoSuchBucket|NotFound)\b/i.test(`${code} ${name} ${message}`);
+}
+
+/** 判断 S3 错误是否为签名计算不匹配（SignatureDoesNotMatch）。 */
+export function isSignatureMismatchError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = String((error as { Code?: unknown }).Code ?? "");
+  const name = String((error as { name?: unknown }).name ?? "");
+  const message = error instanceof Error ? error.message : String(error);
+  return /SignatureDoesNotMatch|request signature we calculated does not match/i.test(
+    `${code} ${name} ${message}`
+  );
+}
+
 /** 根据已保存的 endpoint 和地址方式创建 S3 兼容客户端。 */
 export function createS3Client(config: ProviderConfig): S3Client {
   const region = config.region || inferRegionFromEndpoint(config.endpoint) || "us-east-1";

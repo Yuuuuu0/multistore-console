@@ -500,12 +500,16 @@ export function FileBrowser() {
         formData={browser.formData}
         availableBuckets={browser.availableBuckets}
         selectedBuckets={browser.selectedBuckets}
+        manualBucketInput={browser.manualBucketInput}
         testingConnection={browser.testingConnection}
         onClose={() => browser.setDialogOpen(false)}
         onSubmit={browser.handleSubmit}
         onTestConnection={browser.handleTestConnection}
         onFormDataChange={browser.setFormData}
         onToggleBucket={browser.toggleBucket}
+        onAddBuckets={browser.addBuckets}
+        onManualBucketInputChange={browser.setManualBucketInput}
+        onCommitManualBucket={browser.commitManualBucketInput}
       />
       <ResumeUploadDialog
         open={browser.resumeDialogOpen}

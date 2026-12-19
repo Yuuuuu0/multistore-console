@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckSquare, Cloud, Loader2, Server, Square } from "lucide-react";
+import { CheckSquare, Cloud, Loader2, Plus, Server, Square } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  normalizeEndpointInput,
+  parseVolcengineTosEndpoint,
+} from "@/lib/endpoint-utils";
 
 import type { Provider, ProviderFormData } from "../lib/file-utils";
 
@@ -22,12 +26,16 @@ type ProviderDialogProps = {
   formData: ProviderFormData;
   availableBuckets: string[];
   selectedBuckets: string[];
+  manualBucketInput: string;
   testingConnection: boolean;
   onClose: () => void;
   onSubmit: () => void;
   onTestConnection: () => void;
   onFormDataChange: (next: ProviderFormData) => void;
   onToggleBucket: (bucket: string) => void;
+  onAddBuckets: (buckets: string[]) => void;
+  onManualBucketInputChange: (value: string) => void;
+  onCommitManualBucket: () => void;
 };
 
 /** 根据存储商类型返回对应的 Endpoint 示例占位提示。 */
@@ -55,14 +63,43 @@ export function ProviderDialog({
   formData,
   availableBuckets,
   selectedBuckets,
+  manualBucketInput,
   testingConnection,
   onClose,
   onSubmit,
   onTestConnection,
   onFormDataChange,
   onToggleBucket,
+  onAddBuckets,
+  onManualBucketInputChange,
+  onCommitManualBucket,
 }: ProviderDialogProps) {
   const autoInferRegion = formData.type === "oss" || formData.type === "tos";
+  const allBuckets = Array.from(new Set([...availableBuckets, ...selectedBuckets]));
+  const hasAnyTargetBucket = selectedBuckets.length > 0 || manualBucketInput.trim().length > 0;
+
+  function handleEndpointBlur() {
+    const raw = formData.endpoint.trim();
+    if (!raw) return;
+    const tosParsed = parseVolcengineTosEndpoint(raw);
+    if (tosParsed) {
+      if (tosParsed.endpoint !== formData.endpoint || formData.type !== "tos") {
+        onFormDataChange({
+          ...formData,
+          type: "tos",
+          endpoint: tosParsed.endpoint,
+        });
+      }
+      if (tosParsed.extractedBucket) {
+        onAddBuckets([tosParsed.extractedBucket]);
+      }
+      return;
+    }
+    const normalized = normalizeEndpointInput(raw);
+    if (normalized !== formData.endpoint) {
+      onFormDataChange({ ...formData, endpoint: normalized });
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen: boolean) => !nextOpen && onClose()}>
@@ -98,7 +135,7 @@ export function ProviderDialog({
                 onChange={(e) =>
                   onFormDataChange({ ...formData, name: e.target.value })
                 }
-                placeholder="例如：生产环境 AWS S3"
+                placeholder="例如：生产环境火山云 TOS"
                 required
               />
             </div>
@@ -151,6 +188,11 @@ export function ProviderDialog({
               className="font-mono"
               required={!provider}
             />
+            {formData.type === "tos" && (
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                直接填写火山云控制台原始 Secret Access Key，无需做 Base64 解码
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -163,13 +205,14 @@ export function ProviderDialog({
                 onChange={(e) =>
                   onFormDataChange({ ...formData, endpoint: e.target.value })
                 }
+                onBlur={handleEndpointBlur}
                 placeholder={getEndpointPlaceholder(formData.type)}
                 className="font-mono text-xs"
                 required={formData.type === "tos"}
               />
               {formData.type === "tos" && (
                 <p className="text-[11px] text-muted-foreground leading-snug">
-                  需填写 S3 兼容域名（tos-s3-&#123;region&#125;.volces.com）
+                  填写 S3 兼容域名（如 tos-s3-cn-beijing.volces.com）；粘贴桶域名会自动提取地域与桶名
                 </p>
               )}
             </div>
@@ -196,45 +239,43 @@ export function ProviderDialog({
             </div>
           </div>
 
-          <div className="pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onTestConnection}
-              disabled={
-                testingConnection ||
-                !formData.accessKeyId ||
-                !formData.secretAccessKey ||
-                (formData.type === "tos" && !formData.endpoint.trim())
-              }
-              className="w-full h-9 text-xs"
-            >
-              {testingConnection ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
-                  连接中...
-                </>
-              ) : (
-                <>
-                  <Cloud className="w-3.5 h-3.5 mr-2 text-primary" />
-                  测试连接并获取存储桶
-                </>
-              )}
-            </Button>
-          </div>
+          <div className="space-y-2.5 rounded-lg border bg-muted/20 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-medium">纳管存储桶 *</label>
+              <Badge variant="secondary" className="font-mono text-[10px]">
+                已选择 {selectedBuckets.length} 个存储桶
+              </Badge>
+            </div>
 
-          {(availableBuckets.length > 0 || selectedBuckets.length > 0) && (
-            <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium">选择纳管存储桶 *</label>
-                <Badge variant="secondary" className="font-mono text-[10px]">
-                  已选择 {selectedBuckets.length} 个存储桶
-                </Badge>
-              </div>
-              <div className="max-h-44 overflow-y-auto border rounded-md bg-background p-1.5 space-y-1">
-                {Array.from(
-                  new Set([...availableBuckets, ...selectedBuckets]),
-                ).map((bucket) => {
+            <div className="flex items-center gap-2">
+              <Input
+                value={manualBucketInput}
+                onChange={(e) => onManualBucketInputChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    onCommitManualBucket();
+                  }
+                }}
+                placeholder="手动输入存储桶名称（无全局列桶权限时直接填写）"
+                className="h-8 font-mono text-xs bg-background"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onCommitManualBucket}
+                disabled={!manualBucketInput.trim()}
+                className="h-8 px-3 text-xs shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" />
+                添加
+              </Button>
+            </div>
+
+            {allBuckets.length > 0 ? (
+              <div className="max-h-40 overflow-y-auto border rounded-md bg-background p-1.5 space-y-1">
+                {allBuckets.map((bucket) => {
                   const checked = selectedBuckets.includes(bucket);
                   return (
                     <button
@@ -257,8 +298,41 @@ export function ProviderDialog({
                   );
                 })}
               </div>
-            </div>
-          )}
+            ) : (
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                支持在上方输入框手动输入存储桶名称（适用于仅单桶权限的子账号），或点击下方按钮自动拉取
+              </p>
+            )}
+          </div>
+
+          <div className="pt-0.5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onTestConnection}
+              disabled={
+                testingConnection ||
+                !formData.accessKeyId.trim() ||
+                !formData.secretAccessKey.trim() ||
+                (formData.type === "tos" && !formData.endpoint.trim())
+              }
+              className="w-full h-9 text-xs"
+            >
+              {testingConnection ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
+                  连接测试中...
+                </>
+              ) : (
+                <>
+                  <Cloud className="w-3.5 h-3.5 mr-2 text-primary" />
+                  {hasAnyTargetBucket
+                    ? "测试连接（支持按已填存储桶验证权限）"
+                    : "测试连接并获取存储桶"}
+                </>
+              )}
+            </Button>
+          </div>
 
           <DialogFooter className="pt-3 border-t flex gap-2">
             <Button

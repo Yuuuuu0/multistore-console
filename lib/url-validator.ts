@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  normalizeEndpointInput,
+  parseVolcengineTosEndpoint,
+} from "./endpoint-utils";
+
+export { normalizeEndpointInput, parseVolcengineTosEndpoint };
 
 /**
  * SSRF 防护：校验用户提供的 S3 Endpoint 是否安全
@@ -60,19 +66,23 @@ export function validateEndpoint(endpoint: string): string | null {
     return `不允许的内部网络地址: ${hostname}`;
   }
 
-  // 检查端口（云元数据服务常用 80/443 以外的端口）
-  // 放行：无端口（默认 443/80）、常见 S3 端口（9000 MinIO、8333 等）
-  // 不做端口限制，因为 MinIO 等自托管服务可能用任意端口
-
   // 检查协议
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     return `不允许的协议: ${url.protocol}，仅支持 http/https`;
   }
 
-  // 火山云 TOS 原生协议域名不支持 S3 SigV4 签名，需使用 tos-s3-{region} 兼容域名
-  const tosNativeMatch = hostname.match(/^tos-(?!s3-)([a-z0-9-]+)\.(i?(?:volces|bytepluses)\.com)$/);
-  if (tosNativeMatch) {
-    return `火山云 TOS 请使用 S3 兼容 Endpoint（如 https://tos-s3-${tosNativeMatch[1]}.${tosNativeMatch[2]}），而非原生协议域名`;
+  // 校验火山云 TOS 域名形态：拦截原生协议域名及误填带桶名前缀的访问域名
+  const tosParsed = parseVolcengineTosEndpoint(endpoint);
+  if (tosParsed) {
+    if (tosParsed.wasNativeDomain && tosParsed.extractedBucket) {
+      return `火山云 TOS 请使用地域 S3 兼容 Endpoint（如 ${tosParsed.endpoint}），不要填写原生桶域名（存储桶 "${tosParsed.extractedBucket}" 请在下方存储桶中添加）`;
+    }
+    if (tosParsed.wasNativeDomain) {
+      return `火山云 TOS 请使用 S3 兼容 Endpoint（如 ${tosParsed.endpoint}），而非原生协议域名`;
+    }
+    if (tosParsed.extractedBucket) {
+      return `火山云 TOS Endpoint 请填写地域域名 ${tosParsed.endpoint}，不要带存储桶名前缀 "${tosParsed.extractedBucket}."（存储桶请在下方单独添加）`;
+    }
   }
 
   return null;
@@ -91,18 +101,21 @@ export function checkEndpoint(endpoint: string): NextResponse | null {
 }
 
 /**
- * 结合存储商类型校验 Endpoint（含协议必填项与 SSRF 安全检查）
+ * 结合存储商类型校验 Endpoint（含非字符串类型拦截、协议必填项与 SSRF 安全检查）
  * 返回 null 表示通过，返回错误信息表示不合法
  */
 export function validateProviderEndpoint(
-  type?: string | null,
-  endpoint?: string | null
+  type?: unknown,
+  endpoint?: unknown
 ): string | null {
-  const trimmed = typeof endpoint === "string" ? endpoint.trim() : "";
-  if (type === "tos" && !trimmed) {
+  if (endpoint !== undefined && endpoint !== null && typeof endpoint !== "string") {
+    return "无效的 Endpoint URL 格式";
+  }
+  const normalized = normalizeEndpointInput(endpoint);
+  if (type === "tos" && !normalized) {
     return "火山云 TOS 必须填写 S3 兼容 Endpoint（如 https://tos-s3-cn-beijing.volces.com）";
   }
-  return validateEndpoint(trimmed);
+  return validateEndpoint(normalized);
 }
 
 /**
@@ -110,8 +123,8 @@ export function validateProviderEndpoint(
  * 返回 null 表示通过，返回 400 NextResponse 表示被拒绝
  */
 export function checkProviderEndpoint(
-  type?: string | null,
-  endpoint?: string | null
+  type?: unknown,
+  endpoint?: unknown
 ): NextResponse | null {
   const error = validateProviderEndpoint(type, endpoint);
   if (error) {

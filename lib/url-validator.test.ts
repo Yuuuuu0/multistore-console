@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   checkEndpoint,
   checkProviderEndpoint,
+  normalizeEndpointInput,
+  parseVolcengineTosEndpoint,
   validateEndpoint,
   validateProviderEndpoint,
 } from "./url-validator";
+import { parseBucketInputList } from "./endpoint-utils";
 
 describe("url-validator", () => {
   it("空 endpoint 返回 null（安全）", () => {
@@ -80,5 +83,44 @@ describe("url-validator", () => {
     const badRes = checkProviderEndpoint("tos", "");
     expect(badRes?.status).toBe(400);
     expect((await badRes?.json()).error).toContain("火山云 TOS");
+  });
+
+  it("火山云桶访问域名（S3 桶域名与原生桶域名）校验拦截并支持前端解析提取", () => {
+    expect(validateEndpoint("https://my-bucket.tos-s3-cn-beijing.volces.com")).toContain(
+      "https://tos-s3-cn-beijing.volces.com"
+    );
+    expect(validateEndpoint("https://my-bucket.tos-cn-beijing.volces.com")).toContain(
+      "https://tos-s3-cn-beijing.volces.com"
+    );
+
+    expect(normalizeEndpointInput(" tos-s3-cn-beijing.volces.com/ ")).toBe(
+      "https://tos-s3-cn-beijing.volces.com"
+    );
+    expect(validateProviderEndpoint("tos", "tos-s3-cn-beijing.volces.com")).toBeNull();
+
+    expect(parseVolcengineTosEndpoint("my-bucket.tos-cn-beijing.volces.com")).toEqual({
+      endpoint: "https://tos-s3-cn-beijing.volces.com",
+      region: "cn-beijing",
+      extractedBucket: "my-bucket",
+      wasNativeDomain: true,
+    });
+    expect(parseVolcengineTosEndpoint("https://my-bucket.tos-s3-cn-shanghai.volces.com")).toEqual({
+      endpoint: "https://tos-s3-cn-shanghai.volces.com",
+      region: "cn-shanghai",
+      extractedBucket: "my-bucket",
+      wasNativeDomain: false,
+    });
+    expect(parseBucketInputList(" s3://bucket-a/ , bucket-b，/bucket-a/ ")).toEqual([
+      "bucket-a",
+      "bucket-b",
+    ]);
+
+    expect(
+      validateProviderEndpoint("s3", {
+        protocol: "http:",
+        hostname: "169.254.169.254",
+        path: "/latest/meta-data/",
+      })
+    ).toBe("无效的 Endpoint URL 格式");
   });
 });

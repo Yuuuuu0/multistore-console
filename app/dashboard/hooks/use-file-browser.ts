@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
+import {
+  normalizeEndpointInput,
+  parseBucketInputList,
+  parseVolcengineTosEndpoint,
+} from "@/lib/endpoint-utils";
 
 import {
   getPreviewType,
@@ -97,6 +102,7 @@ export function useFileBrowser() {
   });
   const [availableBuckets, setAvailableBuckets] = useState<string[]>([]);
   const [selectedBuckets, setSelectedBuckets] = useState<string[]>([]);
+  const [manualBucketInput, setManualBucketInput] = useState("");
   const [testingConnection, setTestingConnection] = useState(false);
 
   // Refs for upload queue access to latest state
@@ -140,7 +146,25 @@ export function useFileBrowser() {
   async function loadProviders() {
     try {
       const res = await fetch("/api/providers");
-      if (res.ok) setProviders(await res.json());
+      if (res.ok) {
+        const list: Provider[] = await res.json();
+        setProviders(list);
+        const activeProvider = selectedProviderRef.current;
+        if (activeProvider) {
+          const updated = list.find((p) => p.id === activeProvider.id);
+          if (updated) {
+            setSelectedProvider(updated);
+            setBuckets((updated.buckets || []).map((b) => ({ Name: b.name })));
+            const activeBucket = selectedBucketRef.current;
+            if (activeBucket && !updated.buckets?.some((b) => b.name === activeBucket)) {
+              setSelectedBucket(null);
+              setObjects([]);
+              setCurrentPrefix("");
+              setSelectedKeys(new Set());
+            }
+          }
+        }
+      }
     } catch {
       toast.error("加载存储商失败");
     }
@@ -764,12 +788,14 @@ export function useFileBrowser() {
   function openAddDialog() {
     setEditingProvider(null);
     setFormData({ name: "", type: "s3", accessKeyId: "", secretAccessKey: "", endpoint: "", region: "" });
+    setManualBucketInput("");
     setAvailableBuckets([]);
     setSelectedBuckets([]);
     setDialogOpen(true);
   }
 
   function openEditDialog(provider: Provider) {
+    const existingBuckets = provider.buckets?.map((b) => b.name) || [];
     setEditingProvider(provider);
     setFormData({
       name: provider.name,
@@ -779,13 +805,73 @@ export function useFileBrowser() {
       endpoint: provider.endpoint || "",
       region: provider.region || "",
     });
-    setAvailableBuckets([]);
-    setSelectedBuckets(provider.buckets?.map((b) => b.name) || []);
+    setManualBucketInput("");
+    setAvailableBuckets(existingBuckets);
+    setSelectedBuckets(existingBuckets);
     setDialogOpen(true);
   }
 
+  function addBuckets(names: string[]) {
+    if (names.length === 0) return;
+    setAvailableBuckets((prev) => Array.from(new Set([...prev, ...names])));
+    setSelectedBuckets((prev) => Array.from(new Set([...prev, ...names])));
+  }
+
+  function commitManualBucketInput() {
+    const parsed = parseBucketInputList(manualBucketInput);
+    if (parsed.length === 0) return;
+    addBuckets(parsed);
+    setManualBucketInput("");
+  }
+
+  function resolveFormAndBuckets() {
+    const rawEndpoint = formData.endpoint.trim();
+    const pendingManual = parseBucketInputList(manualBucketInput);
+    let resolvedFormData = {
+      ...formData,
+      name: formData.name.trim(),
+      accessKeyId: formData.accessKeyId.trim(),
+      secretAccessKey: formData.secretAccessKey.trim(),
+      region: formData.region.trim(),
+      endpoint: rawEndpoint ? normalizeEndpointInput(rawEndpoint) : "",
+    };
+    const extraBuckets = [...pendingManual];
+
+    if (rawEndpoint) {
+      const tosParsed = parseVolcengineTosEndpoint(rawEndpoint);
+      if (tosParsed) {
+        resolvedFormData = {
+          ...resolvedFormData,
+          type: "tos",
+          endpoint: tosParsed.endpoint,
+        };
+        if (tosParsed.extractedBucket) {
+          extraBuckets.push(tosParsed.extractedBucket);
+        }
+      }
+    }
+
+    const resolvedBuckets = Array.from(new Set([...selectedBuckets, ...extraBuckets]));
+    if (extraBuckets.length > 0) {
+      addBuckets(extraBuckets);
+    }
+    if (manualBucketInput) {
+      setManualBucketInput("");
+    }
+
+    if (
+      resolvedFormData.endpoint !== formData.endpoint ||
+      resolvedFormData.type !== formData.type
+    ) {
+      setFormData(resolvedFormData);
+    }
+
+    return { resolvedFormData, resolvedBuckets };
+  }
+
   async function handleTestConnection() {
-    if (!formData.accessKeyId || !formData.secretAccessKey) {
+    const { resolvedFormData, resolvedBuckets } = resolveFormAndBuckets();
+    if (!resolvedFormData.accessKeyId || !resolvedFormData.secretAccessKey) {
       toast.error("请先填写 Access Key ID 和 Secret Access Key");
       return;
     }
@@ -794,20 +880,28 @@ export function useFileBrowser() {
       const res = await fetch("/api/providers/test-connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...resolvedFormData, buckets: resolvedBuckets }),
       });
       if (res.ok) {
         const data = await res.json();
-        setAvailableBuckets(data.buckets || []);
-        toast.success(`连接成功，找到 ${data.buckets.length} 个存储桶`);
+        const returnedBuckets: string[] = data.buckets || [];
+        setAvailableBuckets((prev) =>
+          Array.from(new Set([...returnedBuckets, ...prev, ...resolvedBuckets])),
+        );
+        if (returnedBuckets.length === 1) {
+          setSelectedBuckets((prev) => (prev.length === 0 ? [returnedBuckets[0]] : prev));
+        }
+        if (data.verifiedBy === "bucket") {
+          toast.success(data.message || "连接成功，已验证所选存储桶可访问");
+        } else {
+          toast.success(`连接成功，找到 ${returnedBuckets.length} 个存储桶`);
+        }
       } else {
         const err = await res.json().catch(() => ({} as { error?: string }));
         toast.error(err.error || "连接失败");
-        setAvailableBuckets([]);
       }
     } catch {
       toast.error("网络错误");
-      setAvailableBuckets([]);
     } finally {
       setTestingConnection(false);
     }
@@ -820,16 +914,17 @@ export function useFileBrowser() {
   }
 
   async function handleSubmit() {
-    if (!formData.name || !formData.accessKeyId) {
+    const { resolvedFormData, resolvedBuckets } = resolveFormAndBuckets();
+    if (!resolvedFormData.name || !resolvedFormData.accessKeyId) {
       toast.error("请填写必填字段");
       return;
     }
-    if (!editingProvider && !formData.secretAccessKey) {
+    if (!editingProvider && !resolvedFormData.secretAccessKey) {
       toast.error("请填写 Secret Access Key");
       return;
     }
-    if (selectedBuckets.length === 0) {
-      toast.error("请至少选择一个存储桶");
+    if (resolvedBuckets.length === 0) {
+      toast.error("请至少选择或手动添加一个存储桶");
       return;
     }
     try {
@@ -838,7 +933,7 @@ export function useFileBrowser() {
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...formData, buckets: selectedBuckets }),
+        body: JSON.stringify({ ...resolvedFormData, buckets: resolvedBuckets }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -888,6 +983,7 @@ export function useFileBrowser() {
     formData,
     loading,
     loadingMore,
+    manualBucketInput,
     multipartState,
     nextToken,
     objects,
@@ -913,7 +1009,9 @@ export function useFileBrowser() {
     transferring,
     uploading,
     uploadProgress,
+    addBuckets,
     cancelMultipartUpload,
+    commitManualBucketInput,
     handleBatchDelete,
     handleBatchDownload,
     handleBreadcrumbClick,
@@ -950,6 +1048,7 @@ export function useFileBrowser() {
     setFolderDialogOpen,
     setFolderName,
     setFormData,
+    setManualBucketInput,
     setPreview,
     setRenameDialogOpen,
     setRenameValue,

@@ -8,6 +8,7 @@ import { POST as testConnection } from "./test-connection/route";
 
 const s3ClientConfigs: Record<string, unknown>[] = [];
 const listBucketsMock = vi.fn();
+const listObjectsMock = vi.fn();
 
 vi.mock("@/lib/api-auth", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
@@ -40,6 +41,7 @@ vi.mock("@aws-sdk/client-s3", () => ({
 vi.mock("@/lib/storage/adapter", () => ({
   StorageAdapter: class MockStorageAdapter {
     listBuckets = listBucketsMock;
+    listObjects = listObjectsMock;
   },
 }));
 
@@ -343,7 +345,7 @@ describe("火山云 TOS 存储商 API 契约", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ buckets: ["tos-bucket-1"] });
+    expect(await res.json()).toEqual({ buckets: ["tos-bucket-1"], verifiedBy: "listBuckets" });
     expect(s3ClientConfigs[0]).toEqual(
       expect.objectContaining({
         region: "cn-shanghai",
@@ -352,5 +354,282 @@ describe("火山云 TOS 存储商 API 契约", () => {
         requestChecksumCalculation: "WHEN_REQUIRED",
       })
     );
+  });
+
+  it("测试连接在全局 ListBuckets 返回 Access Denied 时支持按指定存储桶降级验活，并区分签名错误", async () => {
+    const accessDeniedErr = Object.assign(new Error("Access Denied"), {
+      name: "AccessDenied",
+      $metadata: { httpStatusCode: 403 },
+    });
+
+    // 1. 未传存储桶时返回 403 LIST_BUCKETS_DENIED 引导手动填桶名
+    listBucketsMock.mockRejectedValueOnce(accessDeniedErr);
+    const noBucketRes = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "tos",
+          accessKeyId: " AKLTtest ",
+          secretAccessKey: " raw-secret ",
+          endpoint: "tos-s3-cn-beijing.volces.com",
+          buckets: [],
+        }),
+      })
+    );
+    expect(noBucketRes.status).toBe(403);
+    expect(await noBucketRes.json()).toEqual(
+      expect.objectContaining({ code: "LIST_BUCKETS_DENIED" })
+    );
+
+    // 2. 已手动填写存储桶且单桶 ListObjects 成功时返回 200
+    listBucketsMock.mockRejectedValueOnce(accessDeniedErr);
+    listObjectsMock.mockResolvedValueOnce({ objects: [], prefixes: [] });
+    const singleBucketOkRes = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "tos",
+          accessKeyId: "AKLTtest",
+          secretAccessKey: "raw-secret",
+          endpoint: "https://tos-s3-cn-beijing.volces.com",
+          buckets: ["s3://my-tos-bucket/"],
+        }),
+      })
+    );
+    expect(singleBucketOkRes.status).toBe(200);
+    expect(listObjectsMock).toHaveBeenCalledWith("my-tos-bucket", "", "/");
+    expect(await singleBucketOkRes.json()).toEqual(
+      expect.objectContaining({
+        buckets: ["my-tos-bucket"],
+        verifiedBy: "bucket",
+      })
+    );
+
+    // 3. 单桶也无权限时返回 403 BUCKET_ACCESS_DENIED
+    listBucketsMock.mockRejectedValueOnce(accessDeniedErr);
+    listObjectsMock.mockRejectedValueOnce(accessDeniedErr);
+    const bucketDeniedRes = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "tos",
+          accessKeyId: "AKLTtest",
+          secretAccessKey: "raw-secret",
+          endpoint: "https://tos-s3-cn-beijing.volces.com",
+          buckets: ["my-tos-bucket"],
+        }),
+      })
+    );
+    expect(bucketDeniedRes.status).toBe(403);
+    expect(await bucketDeniedRes.json()).toEqual(
+      expect.objectContaining({ code: "BUCKET_ACCESS_DENIED" })
+    );
+
+    // 4. 误做 Base64 解码触发 SignatureDoesNotMatch 时明确提示无需 Base64 解码且不误触发单桶探测
+    listObjectsMock.mockClear();
+    listBucketsMock.mockRejectedValueOnce(
+      Object.assign(
+        new Error("The request signature we calculated does not match the signature you provided."),
+        { name: "SignatureDoesNotMatch", $metadata: { httpStatusCode: 403 } }
+      )
+    );
+    const sigErrRes = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "tos",
+          accessKeyId: "AKLTtest",
+          secretAccessKey: "decoded-wrong-sk",
+          endpoint: "https://tos-s3-cn-beijing.volces.com",
+          buckets: ["my-tos-bucket"],
+        }),
+      })
+    );
+    expect(sigErrRes.status).toBe(403);
+    expect((await sigErrRes.json()).error).toContain("不要做 Base64 解码");
+    expect(listObjectsMock).not.toHaveBeenCalled();
+
+    // 5. 单桶不存在时返回 404
+    listBucketsMock.mockRejectedValueOnce(accessDeniedErr);
+    listObjectsMock.mockRejectedValueOnce(
+      Object.assign(new Error("The specified bucket does not exist"), {
+        name: "NoSuchBucket",
+        $metadata: { httpStatusCode: 404 },
+      })
+    );
+    const noBucket404Res = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "tos",
+          accessKeyId: "AKLTtest",
+          secretAccessKey: "raw-secret",
+          endpoint: "https://tos-s3-cn-beijing.volces.com",
+          buckets: ["missing-bucket"],
+        }),
+      })
+    );
+    expect(noBucket404Res.status).toBe(404);
+
+    // 6. InvalidAccessKeyId / InvalidToken / ExpiredToken / 非 tos SignatureDoesNotMatch / 普通网关 403 不误判为单桶降级
+    listObjectsMock.mockClear();
+    for (const err of [
+      Object.assign(new Error("The AWS Access Key Id you provided does not exist"), {
+        name: "InvalidAccessKeyId",
+        $metadata: { httpStatusCode: 403 },
+      }),
+      Object.assign(new Error("The provided token is malformed or otherwise invalid"), {
+        name: "InvalidToken",
+        $metadata: { httpStatusCode: 403 },
+      }),
+      Object.assign(new Error("The provided token has expired"), {
+        name: "ExpiredToken",
+        $metadata: { httpStatusCode: 403 },
+      }),
+      Object.assign(new Error("Forbidden"), {
+        name: "403",
+        $metadata: { httpStatusCode: 403 },
+      }),
+    ]) {
+      listBucketsMock.mockRejectedValueOnce(err);
+      const res = await testConnection(
+        new Request("http://localhost/api/providers/test-connection", {
+          method: "POST",
+          body: JSON.stringify({
+            type: "s3",
+            accessKeyId: "AKIAtest",
+            secretAccessKey: "secret",
+            buckets: ["b1"],
+          }),
+        })
+      );
+      expect(res.status).toBe(500);
+    }
+    expect(listObjectsMock).not.toHaveBeenCalled();
+
+    // 7. 单次探测桶数超限返回 400
+    const tooManyBuckets = Array.from({ length: 21 }, (_, idx) => `b-${idx}`);
+    const limitRes = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "tos",
+          accessKeyId: "AKLTtest",
+          secretAccessKey: "raw-secret",
+          endpoint: "https://tos-s3-cn-beijing.volces.com",
+          buckets: tooManyBuckets,
+        }),
+      })
+    );
+    expect(limitRes.status).toBe(400);
+  });
+
+  it("拦截非字符串 Endpoint 对象防止 SSRF 绕过，并校验字段清洗与空桶更新", async () => {
+    const ssrfEndpointObj = {
+      protocol: "http:",
+      hostname: "169.254.169.254",
+      path: "/latest/meta-data/",
+    };
+
+    const testConnSsrfRes = await testConnection(
+      new Request("http://localhost/api/providers/test-connection", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "s3",
+          accessKeyId: "AKIAtest",
+          secretAccessKey: "secret",
+          endpoint: ssrfEndpointObj,
+        }),
+      })
+    );
+    expect(testConnSsrfRes.status).toBe(400);
+    expect(s3ClientConfigs).toHaveLength(0);
+
+    const createSsrfRes = await createProvider(
+      new Request("http://localhost/api/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "bad",
+          type: "s3",
+          accessKeyId: "AKIA",
+          secretAccessKey: "secret",
+          endpoint: ssrfEndpointObj,
+        }),
+      })
+    );
+    expect(createSsrfRes.status).toBe(400);
+
+    // 验证 POST 字段 trim、裸域名补全与 buckets 去重清洗
+    vi.mocked(prisma.provider.create).mockResolvedValueOnce({
+      id: "p-clean",
+      name: "清洗节点",
+    } as never);
+    const cleanCreateRes = await createProvider(
+      new Request("http://localhost/api/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          name: " 清洗节点 ",
+          type: " tos ",
+          accessKeyId: " AKLT123 ",
+          secretAccessKey: " sk-raw ",
+          endpoint: " tos-s3-cn-beijing.volces.com/ ",
+          region: " cn-beijing ",
+          buckets: [" s3://demo-a/ ", "/demo-a/", "demo-b", "  "],
+        }),
+      })
+    );
+    expect(cleanCreateRes.status).toBe(200);
+    expect(prisma.provider.create).toHaveBeenCalledWith({
+      data: {
+        name: "清洗节点",
+        type: "tos",
+        accessKeyId: "AKLT123",
+        secretAccessKey: "enc:sk-raw",
+        endpoint: "https://tos-s3-cn-beijing.volces.com",
+        region: "cn-beijing",
+        forcePathStyle: false,
+        disableChunked: false,
+        buckets: {
+          create: [{ name: "demo-a" }, { name: "demo-b" }],
+        },
+      },
+    });
+
+    // 验证 PUT 空白名称/AK 拦截与空数组清空 buckets
+    vi.mocked(prisma.provider.findUnique).mockResolvedValue({
+      type: "tos",
+      endpoint: "https://tos-s3-cn-beijing.volces.com",
+    } as never);
+    const blankNameRes = await updateProvider(
+      new Request("http://localhost/api/providers/p1", {
+        method: "PUT",
+        body: JSON.stringify({ name: "   " }),
+      }),
+      { params: Promise.resolve({ id: "p1" }) }
+    );
+    expect(blankNameRes.status).toBe(400);
+
+    const blankAkRes = await updateProvider(
+      new Request("http://localhost/api/providers/p1", {
+        method: "PUT",
+        body: JSON.stringify({ accessKeyId: "   " }),
+      }),
+      { params: Promise.resolve({ id: "p1" }) }
+    );
+    expect(blankAkRes.status).toBe(400);
+
+    const clearBucketsRes = await updateProvider(
+      new Request("http://localhost/api/providers/p1", {
+        method: "PUT",
+        body: JSON.stringify({
+          name: "保留节点",
+          buckets: [],
+        }),
+      }),
+      { params: Promise.resolve({ id: "p1" }) }
+    );
+    expect(clearBucketsRes.status).toBe(200);
+    expect(prisma.bucket.deleteMany).toHaveBeenCalledWith({ where: { providerId: "p1" } });
+    expect(prisma.bucket.createMany).not.toHaveBeenCalled();
   });
 });

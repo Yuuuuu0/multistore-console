@@ -3,8 +3,21 @@ import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import { usesVirtualHostedStyleByDefault } from "@/lib/storage/client";
-import { checkProviderEndpoint } from "@/lib/url-validator";
+import { checkProviderEndpoint, normalizeEndpointInput } from "@/lib/url-validator";
 import { NextResponse } from "next/server";
+
+/** 清洗并去重用户提交的存储桶名称列表。 */
+function sanitizeBucketNames(buckets: unknown): string[] {
+  if (!Array.isArray(buckets)) return [];
+  return Array.from(
+    new Set(
+      buckets
+        .filter((b): b is string => typeof b === "string")
+        .map((b) => b.trim().replace(/^s3:\/\//i, "").replace(/^\/+|\/+$/g, ""))
+        .filter(Boolean)
+    )
+  );
+}
 
 export async function GET() {
   const [, authError] = await requireSession();
@@ -40,36 +53,50 @@ export async function POST(req: Request) {
   const { name, type, accessKeyId, secretAccessKey, endpoint, region, forcePathStyle, disableChunked, buckets } =
     await req.json();
 
-  if (!name || !type || !accessKeyId || !secretAccessKey) {
+  const normalizedName = typeof name === "string" ? name.trim() : "";
+  const normalizedType = typeof type === "string" ? type.trim() : "";
+  const normalizedAccessKeyId = typeof accessKeyId === "string" ? accessKeyId.trim() : "";
+  const normalizedSecretAccessKey = typeof secretAccessKey === "string" ? secretAccessKey.trim() : "";
+
+  if (!normalizedName || !normalizedType || !normalizedAccessKeyId || !normalizedSecretAccessKey) {
     return NextResponse.json({ error: "缺少必填字段" }, { status: 400 });
   }
 
-  const normalizedEndpoint = typeof endpoint === "string" ? endpoint.trim() : endpoint;
-  const normalizedRegion = typeof region === "string" ? region.trim() : region;
+  if (
+    (endpoint !== undefined && endpoint !== null && typeof endpoint !== "string") ||
+    (region !== undefined && region !== null && typeof region !== "string")
+  ) {
+    return NextResponse.json({ error: "Endpoint 或 Region 参数格式无效" }, { status: 400 });
+  }
 
-  const endpointError = checkProviderEndpoint(type, normalizedEndpoint);
+  const normalizedEndpoint = typeof endpoint === "string" ? normalizeEndpointInput(endpoint) : null;
+  const normalizedRegion = typeof region === "string" ? region.trim() : null;
+
+  const endpointError = checkProviderEndpoint(normalizedType, normalizedEndpoint);
   if (endpointError) return endpointError;
 
   const computedForcePathStyle =
     typeof forcePathStyle === "boolean"
       ? forcePathStyle
-      : usesVirtualHostedStyleByDefault(type)
+      : usesVirtualHostedStyleByDefault(normalizedType)
         ? false
         : !!normalizedEndpoint;
-  const computedDisableChunked = typeof disableChunked === "boolean" ? disableChunked : type === "oss";
+  const computedDisableChunked =
+    typeof disableChunked === "boolean" ? disableChunked : normalizedType === "oss";
+  const cleanedBuckets = sanitizeBucketNames(buckets);
 
   const provider = await prisma.provider.create({
     data: {
-      name,
-      type,
-      accessKeyId,
-      secretAccessKey: encrypt(secretAccessKey),
+      name: normalizedName,
+      type: normalizedType,
+      accessKeyId: normalizedAccessKeyId,
+      secretAccessKey: encrypt(normalizedSecretAccessKey),
       endpoint: normalizedEndpoint,
       region: normalizedRegion,
       forcePathStyle: computedForcePathStyle,
       disableChunked: computedDisableChunked,
       buckets: {
-        create: (buckets || []).map((bucketName: string) => ({
+        create: cleanedBuckets.map((bucketName) => ({
           name: bucketName,
         })),
       },
@@ -77,10 +104,10 @@ export async function POST(req: Request) {
   });
   await logAudit({
     action: "PROVIDER_CREATE",
-    description: `添加存储商 ${name}`,
+    description: `添加存储商 ${normalizedName}`,
     userId: session.user.id,
     username: session.user.name || "unknown",
-    providerName: name,
+    providerName: normalizedName,
     providerId: provider.id,
     req,
   });
