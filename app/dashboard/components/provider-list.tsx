@@ -43,6 +43,10 @@ const PROVIDER_TYPE_META: Record<string, { label: string; badgeClass: string }> 
     label: "TENCENT COS",
     badgeClass: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/25",
   },
+  tos: {
+    label: "VOLCENGINE TOS",
+    badgeClass: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-500/25",
+  },
   custom: {
     label: "S3 COMPAT",
     badgeClass: "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/25",
@@ -93,7 +97,7 @@ export function ProviderList({
           <div className="space-y-0.5">
             <p className="text-xs font-medium">暂无存储商节点</p>
             <p className="text-[11px] text-muted-foreground">
-              点击上方按钮接入 S3 / OSS / COS
+              点击上方按钮接入 S3 / OSS / COS / TOS
             </p>
           </div>
           <Button size="xs" onClick={onAddProvider} className="w-full">

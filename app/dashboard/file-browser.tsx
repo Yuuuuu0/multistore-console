@@ -92,7 +92,7 @@ export function FileBrowser() {
                 <div className="space-y-1">
                   <p className="text-sm font-medium">尚未配置任何存储商节点</p>
                   <p className="text-xs text-muted-foreground">
-                    支持 AWS S3、阿里云 OSS、腾讯云 COS 及 MinIO / Cloudflare R2 等 S3 兼容存储
+                    支持 AWS S3、阿里云 OSS、腾讯云 COS、火山云 TOS 及 MinIO / Cloudflare R2 等 S3 兼容存储
                   </p>
                 </div>
                 <Button size="sm" onClick={browser.openAddDialog}>

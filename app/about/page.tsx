@@ -58,7 +58,7 @@ export default function AboutPage() {
               </div>
               <p className="text-sm text-muted-foreground leading-relaxed">
                 自托管的多云对象存储 Web 控制台，支持 AWS S3、阿里云 OSS、腾讯云
-                COS 及其他 S3
+                COS、火山云 TOS 及其他 S3
                 兼容存储服务。在一个统一界面中管理多个云存储提供商的存储桶和文件，支持预签名直传、大文件分片断点续传、CORS
                 跨域规则检测与一键合并、跨云后台传输以及全量安全审计。
               </p>

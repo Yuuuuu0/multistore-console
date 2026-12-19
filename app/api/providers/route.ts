@@ -2,7 +2,8 @@ import { requireSession } from "@/lib/api-auth";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
-import { checkEndpoint } from "@/lib/url-validator";
+import { usesVirtualHostedStyleByDefault } from "@/lib/storage/client";
+import { checkProviderEndpoint } from "@/lib/url-validator";
 import { NextResponse } from "next/server";
 
 export async function GET() {
@@ -39,21 +40,22 @@ export async function POST(req: Request) {
   const { name, type, accessKeyId, secretAccessKey, endpoint, region, forcePathStyle, disableChunked, buckets } =
     await req.json();
 
-  if (endpoint) {
-    const endpointError = checkEndpoint(endpoint);
-    if (endpointError) return endpointError;
-  }
-
   if (!name || !type || !accessKeyId || !secretAccessKey) {
     return NextResponse.json({ error: "缺少必填字段" }, { status: 400 });
   }
 
+  const normalizedEndpoint = typeof endpoint === "string" ? endpoint.trim() : endpoint;
+  const normalizedRegion = typeof region === "string" ? region.trim() : region;
+
+  const endpointError = checkProviderEndpoint(type, normalizedEndpoint);
+  if (endpointError) return endpointError;
+
   const computedForcePathStyle =
     typeof forcePathStyle === "boolean"
       ? forcePathStyle
-      : type === "cos" || type === "oss"
+      : usesVirtualHostedStyleByDefault(type)
         ? false
-        : !!endpoint;
+        : !!normalizedEndpoint;
   const computedDisableChunked = typeof disableChunked === "boolean" ? disableChunked : type === "oss";
 
   const provider = await prisma.provider.create({
@@ -62,8 +64,8 @@ export async function POST(req: Request) {
       type,
       accessKeyId,
       secretAccessKey: encrypt(secretAccessKey),
-      endpoint,
-      region,
+      endpoint: normalizedEndpoint,
+      region: normalizedRegion,
       forcePathStyle: computedForcePathStyle,
       disableChunked: computedDisableChunked,
       buckets: {

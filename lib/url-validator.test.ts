@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { checkEndpoint, validateEndpoint } from "./url-validator";
+import {
+  checkEndpoint,
+  checkProviderEndpoint,
+  validateEndpoint,
+  validateProviderEndpoint,
+} from "./url-validator";
 
 describe("url-validator", () => {
   it("空 endpoint 返回 null（安全）", () => {
@@ -11,6 +16,10 @@ describe("url-validator", () => {
   it("合法公网 S3 endpoint 返回 null", () => {
     expect(validateEndpoint("https://s3.amazonaws.com")).toBeNull();
     expect(validateEndpoint("https://oss-cn-hangzhou.aliyuncs.com")).toBeNull();
+    expect(validateEndpoint("https://tos-s3-cn-beijing.volces.com")).toBeNull();
+    expect(validateEndpoint("https://tos-s3-cn-shanghai.ivolces.com")).toBeNull();
+    expect(validateEndpoint("https://tos-s3-ap-southeast-1.bytepluses.com")).toBeNull();
+    expect(validateEndpoint("https://tos-s3-ap-southeast-1.ibytepluses.com")).toBeNull();
     expect(validateEndpoint("http://minio.example.com:9000")).toBeNull();
   });
 
@@ -46,5 +55,30 @@ describe("url-validator", () => {
     expect(res?.status).toBe(400);
     const body = await res?.json();
     expect(body.error).toContain("不允许");
+  });
+
+  it("火山云 TOS 原生协议域名返回明确引导错误", () => {
+    const err = validateEndpoint("https://tos-cn-beijing.volces.com");
+    expect(err).toContain("https://tos-s3-cn-beijing.volces.com");
+    expect(validateEndpoint("https://tos-cn-shanghai.ivolces.com")).toContain(
+      "https://tos-s3-cn-shanghai.ivolces.com"
+    );
+    expect(validateEndpoint("https://tos-ap-southeast-1.bytepluses.com")).toContain(
+      "https://tos-s3-ap-southeast-1.bytepluses.com"
+    );
+    expect(validateEndpoint("https://tos-ap-southeast-1.ibytepluses.com")).toContain(
+      "https://tos-s3-ap-southeast-1.ibytepluses.com"
+    );
+  });
+
+  it("validateProviderEndpoint / checkProviderEndpoint: 火山云 TOS 要求非空 S3 兼容 Endpoint", async () => {
+    expect(validateProviderEndpoint("s3", "")).toBeNull();
+    expect(validateProviderEndpoint("tos", "")).toContain("必须填写 S3 兼容 Endpoint");
+    expect(validateProviderEndpoint("tos", "   ")).toContain("必须填写 S3 兼容 Endpoint");
+    expect(validateProviderEndpoint("tos", "https://tos-s3-cn-beijing.volces.com")).toBeNull();
+
+    const badRes = checkProviderEndpoint("tos", "");
+    expect(badRes?.status).toBe(400);
+    expect((await badRes?.json()).error).toContain("火山云 TOS");
   });
 });

@@ -92,7 +92,7 @@ export function LoginForm({
 
         <div className="max-w-xl space-y-6 my-auto">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded border border-primary/30 bg-primary/10 text-primary text-xs font-mono">
-            <span>S3 // OSS // COS // R2 // MINIO</span>
+            <span>S3 // OSS // COS // TOS // R2 // MINIO</span>
           </div>
           <h2 className="text-4xl xl:text-5xl font-bold tracking-tight leading-[1.12]">
             多云对象存储的
@@ -100,8 +100,8 @@ export function LoginForm({
             <span className="text-primary">精密控制中枢</span>
           </h2>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            在单一低延迟工作台内统一编排 AWS S3、阿里云 OSS、腾讯云 COS 及 S3
-            兼容存储桶。支持预签名并发直传、大文件分片断点续传、CORS
+            在单一低延迟工作台内统一编排 AWS S3、阿里云 OSS、腾讯云 COS、火山云
+            TOS 及 S3 兼容存储桶。支持预签名并发直传、大文件分片断点续传、CORS
             直传策略诊断、跨云异步流转与全链路操作审计。
           </p>
 

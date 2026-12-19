@@ -2,6 +2,9 @@ export type Provider = {
   id: string;
   name: string;
   type: string;
+  accessKeyId?: string;
+  endpoint?: string | null;
+  region?: string | null;
   buckets?: { id: string; name: string }[];
 };
 

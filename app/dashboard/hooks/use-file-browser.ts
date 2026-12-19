@@ -771,7 +771,14 @@ export function useFileBrowser() {
 
   function openEditDialog(provider: Provider) {
     setEditingProvider(provider);
-    setFormData({ name: provider.name, type: provider.type, accessKeyId: "", secretAccessKey: "", endpoint: "", region: "" });
+    setFormData({
+      name: provider.name,
+      type: provider.type,
+      accessKeyId: provider.accessKeyId || "",
+      secretAccessKey: "",
+      endpoint: provider.endpoint || "",
+      region: provider.region || "",
+    });
     setAvailableBuckets([]);
     setSelectedBuckets(provider.buckets?.map((b) => b.name) || []);
     setDialogOpen(true);

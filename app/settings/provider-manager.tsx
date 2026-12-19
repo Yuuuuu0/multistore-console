@@ -47,8 +47,6 @@ export function ProviderManager() {
     secretAccessKey: "",
     endpoint: "",
     region: "",
-    forcePathStyle: false,
-    disableChunked: false,
   });
 
   useEffect(() => {
@@ -83,8 +81,6 @@ export function ProviderManager() {
       secretAccessKey: "",
       endpoint: "",
       region: "",
-      forcePathStyle: false,
-      disableChunked: false,
     });
     setDialogOpen(true);
   }
@@ -98,8 +94,6 @@ export function ProviderManager() {
       secretAccessKey: "",
       endpoint: provider.endpoint || "",
       region: provider.region || "",
-      forcePathStyle: provider.forcePathStyle,
-      disableChunked: provider.disableChunked,
     });
     setDialogOpen(true);
   }
@@ -192,6 +186,7 @@ export function ProviderManager() {
                   <option value="s3">AWS S3</option>
                   <option value="oss">阿里云 OSS</option>
                   <option value="cos">腾讯云 COS</option>
+                  <option value="tos">火山云 TOS</option>
                   <option value="custom">其他 S3 兼容</option>
                 </select>
               </div>
@@ -215,25 +210,44 @@ export function ProviderManager() {
                 />
               </div>
               <div>
-                <label className="text-sm font-medium">Endpoint</label>
+                <label className="text-sm font-medium">
+                  Endpoint {formData.type === "tos" && "*"}
+                </label>
                 <Input
                   value={formData.endpoint}
                   onChange={(e) => setFormData({ ...formData, endpoint: e.target.value })}
-                  placeholder="例如：https://oss-cn-hangzhou.aliyuncs.com"
+                  placeholder={
+                    formData.type === "tos"
+                      ? "例如：https://tos-s3-cn-beijing.volces.com"
+                      : formData.type === "cos"
+                        ? "例如：https://cos.ap-guangzhou.myqcloud.com"
+                        : "例如：https://oss-cn-hangzhou.aliyuncs.com"
+                  }
+                  required={formData.type === "tos"}
                 />
+                {formData.type === "tos" && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    提示：火山云 TOS 需填写 S3 兼容域名（tos-s3-&#123;region&#125;.volces.com）
+                  </p>
+                )}
               </div>
               <div>
                 <label className="text-sm font-medium">
                   Region {formData.type === "oss" && "(OSS 可选)"}
+                  {formData.type === "tos" && "(TOS 可选)"}
                 </label>
                 <Input
                   value={formData.region}
                   onChange={(e) => setFormData({ ...formData, region: e.target.value })}
-                  placeholder={formData.type === "oss" ? "OSS 可从 Endpoint 自动推断" : "例如：us-east-1"}
+                  placeholder={
+                    formData.type === "oss" || formData.type === "tos"
+                      ? "可从 Endpoint 自动推断"
+                      : "例如：us-east-1"
+                  }
                 />
-                {formData.type === "oss" && (
+                {(formData.type === "oss" || formData.type === "tos") && (
                   <p className="text-xs text-muted-foreground mt-1">
-                    提示：OSS 可以从 Endpoint 自动推断 Region，无需手动填写
+                    提示：可以从 Endpoint 自动推断 Region，无需手动填写
                   </p>
                 )}
               </div>
@@ -280,6 +294,7 @@ export function ProviderManager() {
                     {provider.type === "s3" && "AWS S3"}
                     {provider.type === "oss" && "阿里云 OSS"}
                     {provider.type === "cos" && "腾讯云 COS"}
+                    {provider.type === "tos" && "火山云 TOS"}
                     {provider.type === "custom" && "S3 兼容"}
                   </Badge>
                 </TableCell>

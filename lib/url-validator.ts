@@ -69,6 +69,12 @@ export function validateEndpoint(endpoint: string): string | null {
     return `不允许的协议: ${url.protocol}，仅支持 http/https`;
   }
 
+  // 火山云 TOS 原生协议域名不支持 S3 SigV4 签名，需使用 tos-s3-{region} 兼容域名
+  const tosNativeMatch = hostname.match(/^tos-(?!s3-)([a-z0-9-]+)\.(i?(?:volces|bytepluses)\.com)$/);
+  if (tosNativeMatch) {
+    return `火山云 TOS 请使用 S3 兼容 Endpoint（如 https://tos-s3-${tosNativeMatch[1]}.${tosNativeMatch[2]}），而非原生协议域名`;
+  }
+
   return null;
 }
 
@@ -78,6 +84,36 @@ export function validateEndpoint(endpoint: string): string | null {
  */
 export function checkEndpoint(endpoint: string): NextResponse | null {
   const error = validateEndpoint(endpoint);
+  if (error) {
+    return NextResponse.json({ error }, { status: 400 });
+  }
+  return null;
+}
+
+/**
+ * 结合存储商类型校验 Endpoint（含协议必填项与 SSRF 安全检查）
+ * 返回 null 表示通过，返回错误信息表示不合法
+ */
+export function validateProviderEndpoint(
+  type?: string | null,
+  endpoint?: string | null
+): string | null {
+  const trimmed = typeof endpoint === "string" ? endpoint.trim() : "";
+  if (type === "tos" && !trimmed) {
+    return "火山云 TOS 必须填写 S3 兼容 Endpoint（如 https://tos-s3-cn-beijing.volces.com）";
+  }
+  return validateEndpoint(trimmed);
+}
+
+/**
+ * 用于 API Route 的存储商 Endpoint 校验
+ * 返回 null 表示通过，返回 400 NextResponse 表示被拒绝
+ */
+export function checkProviderEndpoint(
+  type?: string | null,
+  endpoint?: string | null
+): NextResponse | null {
+  const error = validateProviderEndpoint(type, endpoint);
   if (error) {
     return NextResponse.json({ error }, { status: 400 });
   }

@@ -11,17 +11,41 @@ export type ProviderConfig = {
   disableChunked?: boolean | null;
 };
 
+/** 从已知云厂商 Endpoint（阿里云 OSS、火山云 TOS）推断小写 Region；无法推断时返回 null。 */
+export function inferRegionFromEndpoint(endpoint?: string | null): string | null {
+  const trimmed = typeof endpoint === "string" ? endpoint.trim() : "";
+  if (!trimmed) return null;
+
+  let target = trimmed.toLowerCase();
+  try {
+    target = new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    // 非完整 URL 时回退对小写原串匹配
+  }
+
+  // 匹配阿里云 OSS：https://oss-cn-beijing.aliyuncs.com
+  const ossRegionMatch = target.match(/(?:^|\/\/|\.)oss-([a-z0-9-]+)\.aliyuncs/);
+  if (ossRegionMatch) {
+    return ossRegionMatch[1].toLowerCase();
+  }
+  // 匹配火山云 TOS S3 兼容域名：https://tos-s3-cn-beijing.volces.com（含内网 ivolces 与国际站 bytepluses）
+  const tosRegionMatch = target.match(
+    /(?:^|\/\/|\.)tos-s3-([a-z0-9-]+)\.i?(?:volces|bytepluses)\.com(?=$|[:/?#])/
+  );
+  if (tosRegionMatch) {
+    return tosRegionMatch[1].toLowerCase();
+  }
+  return null;
+}
+
+/** 判断指定存储商类型默认是否使用虚拟主机寻址（forcePathStyle = false）。 */
+export function usesVirtualHostedStyleByDefault(type?: string | null): boolean {
+  return type === "oss" || type === "cos" || type === "tos";
+}
+
 /** 根据已保存的 endpoint 和地址方式创建 S3 兼容客户端。 */
 export function createS3Client(config: ProviderConfig): S3Client {
-  // 对于 OSS，尝试从 endpoint 提取 region
-  let region = config.region || "us-east-1";
-  if (!config.region && config.endpoint) {
-    // 匹配 OSS endpoint 格式：https://oss-cn-beijing.aliyuncs.com 或 https://oss-ap-southeast-1.aliyuncs.com
-    const ossRegionMatch = config.endpoint.match(/oss-([a-z0-9-]+)\.aliyuncs/);
-    if (ossRegionMatch) {
-      region = ossRegionMatch[1]; // 例如：cn-beijing, ap-southeast-1
-    }
-  }
+  const region = config.region || inferRegionFromEndpoint(config.endpoint) || "us-east-1";
 
   const client = new S3Client({
     region,

@@ -30,6 +30,22 @@ type ProviderDialogProps = {
   onToggleBucket: (bucket: string) => void;
 };
 
+/** 根据存储商类型返回对应的 Endpoint 示例占位提示。 */
+function getEndpointPlaceholder(type: string): string {
+  switch (type) {
+    case "tos":
+      return "https://tos-s3-cn-beijing.volces.com";
+    case "cos":
+      return "https://cos.ap-guangzhou.myqcloud.com";
+    case "oss":
+      return "https://oss-cn-hangzhou.aliyuncs.com";
+    case "custom":
+      return "https://s3.example.com";
+    default:
+      return "可选，留空使用 AWS 默认端点";
+  }
+}
+
 /**
  * 存储商节点添加与编辑配置对话框
  */
@@ -46,6 +62,8 @@ export function ProviderDialog({
   onFormDataChange,
   onToggleBucket,
 }: ProviderDialogProps) {
+  const autoInferRegion = formData.type === "oss" || formData.type === "tos";
+
   return (
     <Dialog open={open} onOpenChange={(nextOpen: boolean) => !nextOpen && onClose()}>
       <DialogContent className="sm:max-w-lg max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden">
@@ -59,7 +77,7 @@ export function ProviderDialog({
                 {provider ? "编辑存储商节点" : "添加存储商节点"}
               </DialogTitle>
               <DialogDescription className="text-xs mt-0.5">
-                配置 S3 / OSS / COS 访问凭证并挂载需要纳管的存储桶
+                配置 S3 / OSS / COS / TOS 访问凭证并挂载需要纳管的存储桶
               </DialogDescription>
             </div>
           </div>
@@ -97,6 +115,7 @@ export function ProviderDialog({
                 <option value="s3">AWS S3</option>
                 <option value="oss">阿里云 OSS</option>
                 <option value="cos">腾讯云 COS</option>
+                <option value="tos">火山云 TOS</option>
                 <option value="custom">其他 S3 兼容</option>
               </select>
             </div>
@@ -136,20 +155,29 @@ export function ProviderDialog({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium">Endpoint</label>
+              <label className="text-xs font-medium">
+                Endpoint {formData.type === "tos" && "*"}
+              </label>
               <Input
                 value={formData.endpoint}
                 onChange={(e) =>
                   onFormDataChange({ ...formData, endpoint: e.target.value })
                 }
-                placeholder="https://oss-cn-hangzhou.aliyuncs.com"
+                placeholder={getEndpointPlaceholder(formData.type)}
                 className="font-mono text-xs"
+                required={formData.type === "tos"}
               />
+              {formData.type === "tos" && (
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  需填写 S3 兼容域名（tos-s3-&#123;region&#125;.volces.com）
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium">
                 Region {formData.type === "oss" && "(OSS 可选)"}
+                {formData.type === "tos" && "(TOS 可选)"}
               </label>
               <Input
                 value={formData.region}
@@ -157,9 +185,11 @@ export function ProviderDialog({
                   onFormDataChange({ ...formData, region: e.target.value })
                 }
                 placeholder={
-                  formData.type === "oss"
+                  autoInferRegion
                     ? "可从 Endpoint 自动推断"
-                    : "例如：us-east-1"
+                    : formData.type === "cos"
+                      ? "例如：ap-guangzhou"
+                      : "例如：us-east-1"
                 }
                 className="font-mono text-xs"
               />
@@ -174,7 +204,8 @@ export function ProviderDialog({
               disabled={
                 testingConnection ||
                 !formData.accessKeyId ||
-                !formData.secretAccessKey
+                !formData.secretAccessKey ||
+                (formData.type === "tos" && !formData.endpoint.trim())
               }
               className="w-full h-9 text-xs"
             >

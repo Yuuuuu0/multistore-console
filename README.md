@@ -1,6 +1,6 @@
 # MultiStore Console
 
-自托管的多云对象存储 Web 控制台，支持 AWS S3、阿里云 OSS、腾讯云 COS 及其他 S3 兼容存储服务。在一个统一界面中管理多个云存储提供商的存储桶和文件。
+自托管的多云对象存储 Web 控制台，支持 AWS S3、阿里云 OSS、腾讯云 COS、火山云 TOS 及其他 S3 兼容存储服务。在一个统一界面中管理多个云存储提供商的存储桶和文件。
 
 ## 功能
 
@@ -38,6 +38,7 @@
 | AWS S3 | `s3` | Amazon Simple Storage Service |
 | 阿里云 OSS | `oss` | 对象存储服务 |
 | 腾讯云 COS | `cos` | 对象存储 |
+| 火山云 TOS | `tos` | 火山引擎对象存储 |
 | 其他 S3 兼容 | `s3` | MinIO、Cloudflare R2 等 |
 
 ## 快速开始
@@ -107,7 +108,8 @@ GitHub OAuth 配置（Client ID / Secret）在 Web 界面的设置页面中配�
 - **AWS S3 / 兼容服务**：凭证需具有对象上传权限；自动管理 CORS 还需要 `s3:GetBucketCORS` 和 `s3:PutBucketCORS`。无 CORS 管理权限时仍可尝试上传，或由管理员在云控制台应用上述规则。
 - **阿里云 OSS**：[官方 S3 兼容清单](https://www.alibabacloud.com/help/en/oss/developer-reference/compatibility-with-amazon-s3)未列出 CORS 管理接口。S3 兼容调用不支持时，在 OSS 控制台的桶跨域设置中保留原规则并添加上述配置；原生管理权限为 `oss:GetBucketCors` / `oss:PutBucketCors`。对象直传仍使用 S3 兼容 PUT。
 - **腾讯云 COS**：[官方适配指南](https://cloud.tencent.com/document/product/436/37421)要求按地域填写 endpoint，如 `https://cos.ap-guangzhou.myqcloud.com`，桶名包含 APPID。CORS 管理权限为 `cos:GetBucketCORS` / `cos:PutBucketCORS`；若服务返回不兼容或签名错误，使用 COS 控制台配置，不会报告自动修复成功。
-- OSS 使用虚拟主机地址；[COS 新桶也要求虚拟主机地址](https://cloud.tencent.com/document/product/436/34688)。应按服务设置 `forcePathStyle: false`。程序保留已保存的 endpoint、region 和地址方式，不迁移已有 Provider；不要把桶域名当地域 endpoint 填写，也不要将预签名 URL 换域名或重写路径。
+- **火山云 TOS**：需按地域填写 S3 兼容协议域名，如 `https://tos-s3-cn-beijing.volces.com`（VPC 内网为 `https://tos-s3-<region>.ivolces.com`），不能填写原生协议域名 `tos-<region>.volces.com`。Region 可从标准 S3 兼容域名自动推断；支持通过 S3 兼容 `GetBucketCors` / `PutBucketCors` 检测与配置桶跨域规则。
+- OSS、火山云 TOS 使用虚拟主机地址；[COS 新桶也要求虚拟主机地址](https://cloud.tencent.com/document/product/436/34688)。应按服务设置 `forcePathStyle: false`。程序保留已保存的 endpoint、region 和地址方式，不迁移已有 Provider；不要把桶域名当地域 endpoint 填写，也不要将预签名 URL 换域名或重写路径。
 - 浏览器必须能直接访问 endpoint：公网部署不能使用只有系统服务器可达的内网域名，HTTPS 站点不能向不安全的 HTTP endpoint 上传。
 
 SDK 使用 `requestChecksumCalculation: "WHEN_REQUIRED"`，避免无文件内容的预签名误签空 CRC32，以及兼容厂商不支持的默认 checksum trailer。PUT 的 `Content-Type` 纳入签名，浏览器原样使用返回的 headers。

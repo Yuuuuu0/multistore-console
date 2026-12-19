@@ -2,7 +2,8 @@ import { requireSession } from "@/lib/api-auth";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
-import { checkEndpoint } from "@/lib/url-validator";
+import { usesVirtualHostedStyleByDefault } from "@/lib/storage/client";
+import { checkProviderEndpoint } from "@/lib/url-validator";
 import { NextResponse } from "next/server";
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -13,15 +14,45 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const { name, type, accessKeyId, secretAccessKey, endpoint, region, forcePathStyle, disableChunked, buckets } =
     await req.json();
 
-  if (endpoint) {
-    const endpointError = checkEndpoint(endpoint);
-    if (endpointError) return endpointError;
+  const existing = await prisma.provider.findUnique({
+    where: { id },
+    select: { type: true, endpoint: true },
+  });
+  if (!existing) {
+    return NextResponse.json({ error: "存储商不存在" }, { status: 404 });
   }
 
-  const data: Record<string, unknown> = { name, type, accessKeyId, endpoint, region };
+  if (type !== undefined && (typeof type !== "string" || !type.trim())) {
+    return NextResponse.json({ error: "无效的存储商类型" }, { status: 400 });
+  }
+
+  const normalizedType = typeof type === "string" ? type.trim() : undefined;
+  const normalizedEndpoint = typeof endpoint === "string" ? endpoint.trim() : endpoint;
+  const normalizedRegion = typeof region === "string" ? region.trim() : region;
+  const effectiveType = normalizedType ?? existing.type;
+  const effectiveEndpoint = normalizedEndpoint !== undefined ? normalizedEndpoint : existing.endpoint;
+
+  const endpointError = checkProviderEndpoint(effectiveType, effectiveEndpoint);
+  if (endpointError) return endpointError;
+
+  const data: Record<string, unknown> = {
+    name,
+    type: effectiveType,
+    accessKeyId,
+    endpoint: normalizedEndpoint,
+    region: normalizedRegion,
+  };
   if (secretAccessKey) data.secretAccessKey = encrypt(secretAccessKey);
-  if (typeof forcePathStyle === "boolean") data.forcePathStyle = forcePathStyle;
-  if (typeof disableChunked === "boolean") data.disableChunked = disableChunked;
+  if (typeof forcePathStyle === "boolean") {
+    data.forcePathStyle = forcePathStyle;
+  } else if (normalizedType && normalizedType !== existing.type) {
+    data.forcePathStyle = usesVirtualHostedStyleByDefault(normalizedType) ? false : !!effectiveEndpoint;
+  }
+  if (typeof disableChunked === "boolean") {
+    data.disableChunked = disableChunked;
+  } else if (normalizedType && normalizedType !== existing.type) {
+    data.disableChunked = normalizedType === "oss";
+  }
 
   // 更新 buckets
   if (Array.isArray(buckets)) {
